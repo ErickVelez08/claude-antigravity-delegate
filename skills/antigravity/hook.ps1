@@ -1,15 +1,15 @@
-﻿# Guardia PreToolUse para Antigravity CLI (agy).
-# Solo actua cuando delegar.ps1 pone AGY_CLAUDE_MODO; en tu uso normal de agy
-# este hook ni siquiera esta registrado (vive en la carpeta de control temporal).
+﻿# PreToolUse guard for Antigravity CLI (agy).
+# Only active when delegate.ps1 sets AGY_CLAUDE_MODE; it is registered only in
+# the temporary control folder of each run, never globally.
 #
-# Reglas:
-#   - Terminal (run_command), navegador, URLs y herramientas MCP: bloqueado.
-#   - Lecturas: solo dentro de las carpetas del workspace y de la carpeta de
-#     artefactos de la conversacion.
-#   - Escrituras: modo "consulta" -> solo carpeta de artefactos de agy.
-#                 modo "trabajo"  -> ademas, la copia aislada (AGY_CLAUDE_ESCRIBIBLE).
-#   - Herramientas desconocidas: bloqueadas (y quedan en el log para revisarlas).
-# Ante cualquier error interno responde "deny".
+# Rules:
+#   - Terminal (run_command), browser, URLs and MCP tools: denied.
+#   - Reads: only inside the workspace folders and the conversation's
+#     artifact folder.
+#   - Writes: "read" mode -> only agy's artifact folder.
+#             "work" mode -> also the isolated copy (AGY_CLAUDE_WRITABLE).
+#   - Unknown tools: denied (and logged for review).
+# Any internal error results in "deny".
 
 $ErrorActionPreference = 'Stop'
 
@@ -19,15 +19,16 @@ function Write-Decision([string]$decision, [string]$reason) {
     [Console]::Out.Write(($o | ConvertTo-Json -Compress))
 }
 
-$modo = $env:AGY_CLAUDE_MODO
+$mode = $env:AGY_CLAUDE_MODE
 $raw = [Console]::In.ReadToEnd()
-if (-not $modo) { [Console]::Out.Write('{}'); exit 0 }
+if (-not $mode) { [Console]::Out.Write('{}'); exit 0 }
+$logFile = Join-Path $env:TEMP 'agy-claude-hook.log'
 
 try {
-    $evt  = $raw | ConvertFrom-Json
-    $tool = [string]$evt.toolCall.name
+    $evt   = $raw | ConvertFrom-Json
+    $tool  = [string]$evt.toolCall.name
     $targs = $evt.toolCall.args
-    $cwd  = [string]$evt.cwd
+    $cwd   = [string]$evt.cwd
 
     function Get-Full([string]$p) {
         if ($p.StartsWith('~')) { $p = $env:USERPROFILE + $p.Substring(1) }
@@ -44,52 +45,49 @@ try {
         return $false
     }
 
-    $artefactos = [string]$evt.artifactDirectoryPath
-    $lectura = @($evt.workspacePaths) + @($cwd, $artefactos)
-    $escritura = @($artefactos)
-    if ($modo -eq 'trabajo' -and $env:AGY_CLAUDE_ESCRIBIBLE) { $escritura += $env:AGY_CLAUDE_ESCRIBIBLE }
+    $artifacts = [string]$evt.artifactDirectoryPath
+    $readRoots = @($evt.workspacePaths) + @($cwd, $artifacts)
+    $writeRoots = @($artifacts)
+    if ($mode -eq 'work' -and $env:AGY_CLAUDE_WRITABLE) { $writeRoots += $env:AGY_CLAUDE_WRITABLE }
+    $webAllowed = $env:AGY_CLAUDE_WEB -eq '1'
 
-    # Herramientas siempre bloqueadas.
-    if ($tool -match '^(run_command|send_command_input|browser_|read_url|execute_url|download_url|open_browser|mcp_|ask_custom_permission)' -or $tool -match 'mcp') {
-        if (-not ($env:AGY_CLAUDE_WEB -eq '1' -and $tool -match '^(read_url|search_web)$')) {
-            $why = "Herramienta '$tool' bloqueada por la delegacion de Claude. Trabaja solo con herramientas de archivos."
-            Add-Content -Path (Join-Path $env:TEMP 'agy-claude-hook.log') -Value "DENY $tool" -Encoding utf8
-            Write-Decision 'deny' $why; exit 0
-        }
+    # Always-denied tools (read_url/search_web only with -Web).
+    if ($webAllowed -and $tool -match '^(read_url|search_web)$') { Write-Decision 'allow'; exit 0 }
+    if ($tool -match '^(run_command|send_command_input|browser_|read_url|search_web|execute_url|download_url|open_browser|ask_custom_permission)' -or $tool -match 'mcp') {
+        Add-Content -Path $logFile -Value "DENY $tool" -Encoding utf8
+        Write-Decision 'deny' "Tool '$tool' is blocked by Claude's delegation guard. Use file tools only."; exit 0
     }
 
-    $esLectura   = $tool -match '^(read_file|view_file|view_.*|list_dir.*|list_files|find_.*|grep.*|search.*|codebase_search|glob)$'
-    $esEscritura = $tool -match '^(write_file|write_to_file|edit_file|replace_.*|multi_edit.*|create_file|delete_file|move_file|rename_file|apply_patch)$'
+    $isRead  = $tool -match '^(read_file|view_file|view_.*|list_dir.*|list_files|find_.*|grep.*|search.*|codebase_search|glob)$'
+    $isWrite = $tool -match '^(write_file|write_to_file|edit_file|replace_.*|multi_edit.*|create_file|delete_file|move_file|rename_file|apply_patch)$'
 
-    if (-not ($esLectura -or $esEscritura)) {
-        if ($tool -match '^(search_web)$' -and $env:AGY_CLAUDE_WEB -eq '1') { Write-Decision 'allow'; exit 0 }
-        Add-Content -Path (Join-Path $env:TEMP 'agy-claude-hook.log') -Value "DENY-UNKNOWN $tool $($raw)" -Encoding utf8
-        Write-Decision 'deny' "Herramienta '$tool' no permitida en la delegacion."; exit 0
+    if (-not ($isRead -or $isWrite)) {
+        Add-Content -Path $logFile -Value "DENY-UNKNOWN $tool $raw" -Encoding utf8
+        Write-Decision 'deny' "Tool '$tool' is not allowed during delegation."; exit 0
     }
 
-    # Revisa todas las rutas que aparezcan en los argumentos.
-    $permitidas = if ($esEscritura) { $escritura } else { $lectura }
-    $rutas = @()
+    # Check every path that appears in the arguments.
+    $allowed = if ($isWrite) { $writeRoots } else { $readRoots }
+    $paths = @()
     foreach ($prop in $targs.PSObject.Properties) {
         $v = $prop.Value
         $vals = if ($v -is [array]) { $v } else { @($v) }
         foreach ($x in $vals) {
             if ($x -isnot [string] -or -not $x) { continue }
-            $pareceRuta = ($prop.Name -match '(?i)path|file|dir|target|uri|root|cwd|source|dest') -or ($x -match '^([A-Za-z]:[\\/]|\\\\|~[\\/]|file:///)')
-            if ($pareceRuta -and $x.Length -lt 1024 -and $x -notmatch '[\r\n*?<>|"]') { $rutas += (Get-Full $x) }
+            $looksLikePath = ($prop.Name -match '(?i)path|file|dir|target|uri|root|cwd|source|dest') -or ($x -match '^([A-Za-z]:[\\/]|\\\\|~[\\/]|file:///)')
+            if ($looksLikePath -and $x.Length -lt 1024 -and $x -notmatch '[\r\n*?<>|"]') { $paths += (Get-Full $x) }
         }
     }
-    if ($esEscritura -and $rutas.Count -eq 0) { Write-Decision 'deny' 'No se pudo determinar la ruta de escritura.'; exit 0 }
-    foreach ($r in $rutas) {
-        if (-not (Test-Under $r $permitidas)) {
-            Add-Content -Path (Join-Path $env:TEMP 'agy-claude-hook.log') -Value "DENY-PATH $tool $r" -Encoding utf8
-            $donde = if ($esEscritura) { 'escribir' } else { 'leer' }
-            Write-Decision 'deny' "No tienes permiso para $donde '$r'. Limitate a las carpetas indicadas en tus instrucciones."; exit 0
+    if ($isWrite -and $paths.Count -eq 0) { Write-Decision 'deny' 'Could not determine the write path.'; exit 0 }
+    foreach ($p in $paths) {
+        if (-not (Test-Under $p $allowed)) {
+            Add-Content -Path $logFile -Value "DENY-PATH $tool $p" -Encoding utf8
+            $verb = if ($isWrite) { 'write' } else { 'read' }
+            Write-Decision 'deny' "You are not allowed to $verb '$p'. Stay inside the folders given in your instructions."; exit 0
         }
     }
     Write-Decision 'allow'
 }
 catch {
-    Write-Decision 'deny' "Guardia de Claude: error interno ($($_.Exception.Message)); accion bloqueada."
+    Write-Decision 'deny' "Claude guard: internal error ($($_.Exception.Message)); action blocked."
 }
-

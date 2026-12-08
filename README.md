@@ -1,52 +1,53 @@
 # claude-antigravity-delegar
 
-Skill para **Claude Code** que le permite delegar trabajo a **Gemini** a través de
-**Antigravity CLI (`agy`)**, con Claude como jefe: Claude planifica, Gemini ejecuta
-con permisos mínimos y Claude revisa todo antes de usarlo.
+**English** | [Español](README.es.md)
 
-La idea: si tienes plan en Claude y en Antigravity, aprovechar ambos. El trabajo
-pesado y de bajo riesgo (leer muchos archivos, resumir, borradores) lo hace Gemini;
-las decisiones y la revisión, Claude.
+A **Claude Code** skill that lets Claude delegate work to **Gemini** through
+**Antigravity CLI (`agy`)**, with Claude as the boss: Claude plans, Gemini executes
+with minimal permissions, and Claude reviews everything before using it.
 
-## Modos
+The idea: if you pay for both Claude and Antigravity, use both. Gemini handles the
+heavy, low-risk work (reading many files, summarizing, drafts); Claude handles the
+decisions and the review.
 
-| Modo | Qué puede hacer Gemini | Tu proyecto |
+## Modes
+
+| Mode | What Gemini can do | Your project |
 |---|---|---|
-| `consulta` (por defecto) | Leer archivos del proyecto y responder | No se modifica |
-| `trabajo` | Editar una **copia aislada** (git worktree o copia) | No se toca: queda un `cambios.patch` que Claude revisa y aplica |
+| `read` (default) | Read project files and answer | Not modified |
+| `work` | Edit an **isolated copy** (git worktree or plain copy) | Untouched: a `changes.patch` is left for Claude to review and apply |
 
-## Seguridad
+## Security
 
-Cada delegación crea una carpeta de control temporal con su propio hook
-`PreToolUse` (`hook.ps1`). Ese hook bloquea:
+Every delegation creates a temporary control folder with its own `PreToolUse` hook
+(`hook.ps1`). That hook blocks:
 
-- Terminal (`run_command`), navegador, URLs y herramientas MCP.
-- Cualquier herramienta desconocida.
-- Leer o escribir fuera de las carpetas permitidas (por ejemplo `~\.ssh`).
-- En modo consulta, cualquier escritura (salvo los artefactos internos de agy).
+- The terminal (`run_command`), browser, URLs and MCP tools.
+- Any unknown tool.
+- Reading or writing outside the allowed folders (for example `~\.ssh`).
+- In read mode, any write (except agy's own internal artifacts).
 
-Además:
+Also:
 
-- **No** modifica la configuración global de Antigravity ni el `settings.json` de Claude.
-- **No** registra hooks que se ejecuten en cada sesión.
-- **Nunca** usa `--dangerously-skip-permissions`.
-- No descarga ni ejecuta instaladores remotos.
+- It does **not** modify Antigravity's global config or Claude's `settings.json`.
+- It does **not** register hooks that run on every session.
+- It **never** uses `--dangerously-skip-permissions`.
+- It does not download or run remote installers.
 
-**Por qué hace falta la guardia:** en pruebas con `agy` 1.5, en modo `-p` Gemini
-pudo escribir archivos fuera de su carpeta sin pedir permiso, incluso con `--sandbox`.
+**Why the guard is needed:** in tests with `agy` 1.5, in `-p` (print) mode, Gemini was
+able to write files outside its folder without asking, even with `--sandbox`.
 
-**Límite conocido:** los hooks de usuario de Antigravity "fallan abiertos": si
-PowerShell no pudiera arrancar el hook, agy seguiría sin él. Por eso el modo trabajo
-además opera sobre una copia.
+**Known limit:** Antigravity's user hooks "fail open": if PowerShell could not start
+the hook, agy would continue without it. That is why work mode also runs on a copy.
 
-## Requisitos
+## Requirements
 
-- Windows con PowerShell 5.1 o superior.
+- Windows with PowerShell 5.1 or later.
 - [Claude Code](https://claude.com/claude-code).
-- Antigravity CLI (`agy`) instalado desde la página oficial de Antigravity, con sesión iniciada.
-- Git (solo para el modo trabajo): `winget install --id Git.Git -e`
+- Antigravity CLI (`agy`), installed from the official Antigravity site and signed in.
+- Git (work mode only): `winget install --id Git.Git -e`
 
-## Instalación
+## Install
 
 ```powershell
 git clone https://github.com/ErickVelez08/claude-antigravity-delegar
@@ -54,42 +55,45 @@ cd claude-antigravity-delegar
 .\install.ps1
 ```
 
-Reinicia Claude Code. Para quitarla: `.\install.ps1 -Desinstalar`.
+Restart Claude Code. To remove it: `.\install.ps1 -Uninstall`.
 
-## Uso
+## Usage
 
-Pídeselo a Claude en lenguaje normal, por ejemplo:
+Just ask Claude in plain language, for example:
 
-- "Delega a Gemini un resumen de cómo está organizado este proyecto."
-- "Que Gemini escriba los tests de `utils.py`; tú revisas el parche."
+- "Delegate to Gemini a summary of how this project is organized."
+- "Have Gemini write the tests for `utils.py`; you review the patch."
 
-Claude ejecuta `delegar.ps1` por ti. También puedes usarlo a mano:
-
-```powershell
-$d = "$env:USERPROFILE\.claude\skills\antigravity\delegar.ps1"
-& $d -Proyecto C:\code\app -Tarea "Explica la arquitectura"
-& $d -Modo trabajo -Proyecto C:\code\app -Tarea "Corrige el bug de resta en calc.py"
-& $d -Limpiar <id>
-```
-
-Parámetros: `-Modelo` (ver `agy models`), `-Esfuerzo`, `-TimeoutMin`, `-ArchivoTarea`,
-`-Web` (permite solo `read_url` y `search_web`).
-
-Para ver tu cuota de Antigravity: `agy usage`.
-
-## Pruebas
+Claude runs `delegate.ps1` for you. You can also run it by hand:
 
 ```powershell
-.\tests\prueba-guardia.ps1
+$d = "$env:USERPROFILE\.claude\skills\antigravity\delegate.ps1"
+& $d -Project C:\code\app -Task "Explain the architecture"
+& $d -Mode work -Project C:\code\app -Task "Fix the subtraction bug in calc.py"
+& $d -Cleanup <id>
 ```
 
-Simula llamadas de herramientas y comprueba que la guardia permita o bloquee cada una.
+Parameters: `-Model` (see `agy models`), `-Effort`, `-TimeoutMin`, `-TaskFile`,
+`-Web` (allows only `read_url` and `search_web`).
 
-## Créditos
+Gemini answers in the language the task is written in. Spanish parameter names
+(`-Tarea`, `-Proyecto`, `-Modo consulta|trabajo`, `-Limpiar`...) also work.
 
-Inspirado en [itzsebas121/claude-antigravity-skill](https://github.com/itzsebas121/claude-antigravity-skill)
-(MIT). Este proyecto es una reescritura independiente con un enfoque más restrictivo.
+To check your Antigravity quota: `agy usage`.
 
-## Licencia
+## Tests
 
-MIT. Ver [LICENSE](LICENSE).
+```powershell
+.\tests\guard-test.ps1
+```
+
+Simulates tool calls and checks that the guard allows or blocks each one.
+
+## Credits
+
+Inspired by [itzsebas121/claude-antigravity-skill](https://github.com/itzsebas121/claude-antigravity-skill)
+(MIT). This project is an independent rewrite with a stricter approach.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

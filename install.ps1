@@ -1,31 +1,33 @@
 <#
 .SYNOPSIS
-  Instala la skill "antigravity" en Claude Code (carpeta personal de skills).
+  Installs the "antigravity" skill into Claude Code (personal skills folder).
 
 .DESCRIPTION
-  Solo copia skills\antigravity a ~\.claude\skills\antigravity.
-  No toca settings.json, no registra hooks globales y no descarga nada.
-  Usa -Desinstalar para quitarla.
+  It only copies skills\antigravity to ~\.claude\skills\antigravity.
+  It does not touch settings.json, registers no global hooks and downloads nothing.
+  Use -Uninstall (or -Desinstalar) to remove it.
 #>
-param([switch]$Desinstalar)
+param([Alias('Desinstalar')][switch]$Uninstall)
 
-$destino = Join-Path $env:USERPROFILE '.claude\skills\antigravity'
+$dest = Join-Path $env:USERPROFILE '.claude\skills\antigravity'
 
-if ($Desinstalar) {
-    if (Test-Path $destino) { Remove-Item -Recurse -Force $destino; "Skill eliminada de $destino" }
-    else { 'La skill no estaba instalada.' }
+if ($Uninstall) {
+    if (Test-Path $dest) { Remove-Item -Recurse -Force $dest; "Skill removed from $dest" }
+    else { 'The skill was not installed.' }
     return
 }
 
-$origen = Join-Path $PSScriptRoot 'skills\antigravity'
-New-Item -ItemType Directory -Force $destino | Out-Null
-Copy-Item -Path (Join-Path $origen '*') -Destination $destino -Force
-"Skill instalada en $destino"
+$source = Join-Path $PSScriptRoot 'skills\antigravity'
+New-Item -ItemType Directory -Force $dest | Out-Null
+# Replace the previous version completely (removes files renamed in newer versions).
+Get-ChildItem $dest -File | Remove-Item -Force
+Copy-Item -Path (Join-Path $source '*') -Destination $dest -Force
+"Skill installed in $dest"
 
 if (-not (Get-Command agy -ErrorAction SilentlyContinue) -and -not (Test-Path "$env:LOCALAPPDATA\agy\bin\agy.exe")) {
-    Write-Warning 'No se encontro Antigravity CLI (agy). Instalalo desde la pagina oficial de Antigravity e inicia sesion.'
+    Write-Warning 'Antigravity CLI (agy) not found. Install it from the official Antigravity site and sign in.'
 }
 if (-not (Get-Command git -ErrorAction SilentlyContinue) -and -not (Test-Path "$env:ProgramFiles\Git\cmd\git.exe")) {
-    Write-Warning 'No se encontro Git. El modo "trabajo" lo necesita: winget install --id Git.Git -e'
+    Write-Warning 'Git not found. "work" mode needs it: winget install --id Git.Git -e'
 }
-'Reinicia Claude Code para que detecte la skill.'
+'Restart Claude Code so it picks up the skill.'
