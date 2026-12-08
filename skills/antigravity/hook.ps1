@@ -13,21 +13,31 @@
 
 $ErrorActionPreference = 'Stop'
 
-function Write-Decision([string]$decision, [string]$reason) {
-    $o = @{ decision = $decision }
-    if ($reason) { $o.reason = $reason }
-    [Console]::Out.Write(($o | ConvertTo-Json -Compress))
-}
-
 $mode = $env:AGY_CLAUDE_MODE
 $raw = [Console]::In.ReadToEnd()
 if (-not $mode) { [Console]::Out.Write('{}'); exit 0 }
-$logFile = Join-Path $env:TEMP 'agy-claude-hook.log'
+# Audit trail: every decision goes to the run's guard.log (falls back to %TEMP%).
+$logFile = if ($env:AGY_CLAUDE_RUNDIR) { Join-Path $env:AGY_CLAUDE_RUNDIR 'guard.log' } else { Join-Path $env:TEMP 'agy-claude-hook.log' }
+$script:tool = '?'
+$script:detail = ''
+
+function Write-Decision([string]$decision, [string]$reason) {
+    $o = @{ decision = $decision }
+    if ($reason) { $o.reason = $reason }
+    try {
+        $line = '{0} {1,-5} {2} {3}' -f (Get-Date -Format 's'), $decision.ToUpper(), $script:tool, $script:detail
+        Add-Content -Path $logFile -Value $line -Encoding utf8
+    } catch { }
+    [Console]::Out.Write(($o | ConvertTo-Json -Compress))
+}
 
 try {
     $evt   = $raw | ConvertFrom-Json
     $tool  = [string]$evt.toolCall.name
+    $script:tool = $tool
     $targs = $evt.toolCall.args
+    if ($targs.CommandLine) { $script:detail = "cmd: $($targs.CommandLine)" }
+    elseif ($targs.Url) { $script:detail = "url: $($targs.Url)" }
     $cwd   = [string]$evt.cwd
 
     function Get-Full([string]$p) {
@@ -54,7 +64,6 @@ try {
     # Always-denied tools (read_url/search_web only with -Web).
     if ($webAllowed -and $tool -match '^(read_url|search_web)$') { Write-Decision 'allow'; exit 0 }
     if ($tool -match '^(run_command|send_command_input|browser_|read_url|search_web|execute_url|download_url|open_browser|ask_custom_permission)' -or $tool -match 'mcp') {
-        Add-Content -Path $logFile -Value "DENY $tool" -Encoding utf8
         Write-Decision 'deny' "Tool '$tool' is blocked by Claude's delegation guard. Use file tools only."; exit 0
     }
 
@@ -62,7 +71,7 @@ try {
     $isWrite = $tool -match '^(write_file|write_to_file|edit_file|replace_.*|multi_edit.*|create_file|delete_file|move_file|rename_file|apply_patch)$'
 
     if (-not ($isRead -or $isWrite)) {
-        Add-Content -Path $logFile -Value "DENY-UNKNOWN $tool $raw" -Encoding utf8
+        $script:detail = "unknown tool, args: $(($targs | ConvertTo-Json -Compress -Depth 3))"
         Write-Decision 'deny' "Tool '$tool' is not allowed during delegation."; exit 0
     }
 
@@ -78,10 +87,11 @@ try {
             if ($looksLikePath -and $x.Length -lt 1024 -and $x -notmatch '[\r\n*?<>|"]') { $paths += (Get-Full $x) }
         }
     }
+    $script:detail = ($paths -join ' | ')
     if ($isWrite -and $paths.Count -eq 0) { Write-Decision 'deny' 'Could not determine the write path.'; exit 0 }
     foreach ($p in $paths) {
         if (-not (Test-Under $p $allowed)) {
-            Add-Content -Path $logFile -Value "DENY-PATH $tool $p" -Encoding utf8
+            $script:detail = "outside allowed folders: $p"
             $verb = if ($isWrite) { 'write' } else { 'read' }
             Write-Decision 'deny' "You are not allowed to $verb '$p'. Stay inside the folders given in your instructions."; exit 0
         }
