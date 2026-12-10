@@ -65,7 +65,7 @@ Ask Claude "how much Antigravity quota is left?" or run `delegate.ps1 -Quota`.
 
 ## Audit trail
 
-Everything is kept in `%LOCALAPPDATA%\agy-claude`:
+Everything is kept in `%LOCALAPPDATA%\agy-claude` (Linux/macOS: `~/.local/share/agy-claude`):
 
 - `audit.jsonl`: every event with a timestamp (started, finished, applied, discarded),
   including model, reason, task hash, tokens, files changed and guard blocks.
@@ -108,7 +108,7 @@ the hook, agy would continue without it. That is why work mode also runs on a co
 
 ## Requirements
 
-- Windows with PowerShell 5.1 or later.
+- Windows with PowerShell 5.1 or later, or Linux/macOS with PowerShell 7+ (`pwsh`) and `rsync`.
 - [Claude Code](https://claude.com/claude-code).
 - Antigravity CLI (`agy`) 1.5.22 or later, installed from the official Antigravity site and signed in.
 - Git (work mode only): `winget install --id Git.Git -e`
@@ -122,6 +122,14 @@ cd claude-antigravity-delegate
 ```
 
 Restart Claude Code. To remove it: `.\install.ps1 -Uninstall`.
+
+On Linux/macOS:
+
+```bash
+git clone https://github.com/ErickVelez08/claude-antigravity-delegate
+cd claude-antigravity-delegate
+pwsh -NoProfile -File install.ps1
+```
 
 ## Manual use
 

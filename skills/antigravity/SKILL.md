@@ -33,15 +33,23 @@ choices yourself, then hand Gemini concrete, well-scoped pieces. Big jobs: split
 several delegations (e.g. scaffold first, then each module), reviewing between steps.
 
 ## 3. Run it
-Script: `~/.claude/skills/antigravity/delegate.ps1` (PowerShell 5.1+). Run it in the
-background if it may take more than 2 minutes.
+Script: `~/.claude/skills/antigravity/delegate.ps1` (Windows PowerShell 5.1+, or
+`pwsh` 7+ on Linux/macOS). Run it in the background if it may take more than 2 minutes.
 
+Windows (PowerShell):
 ```powershell
 $d = "$env:USERPROFILE\.claude\skills\antigravity\delegate.ps1"
 # Read-only question about a project
 & $d -Project "C:\path\project" -Complexity simple -Task "..."
 # Changes (or a NEW project: a missing folder is created) in an isolated copy
 & $d -Mode work -Project "C:\path\project" -Complexity standard -TaskFile "C:\path\task.md"
+```
+
+Linux/macOS (from Bash; every `& $d ...` below becomes `pwsh -NoProfile -File "$d" ...`):
+```bash
+d=~/.claude/skills/antigravity/delegate.ps1
+pwsh -NoProfile -File "$d" -Project /path/project -Complexity simple -Task "..."
+pwsh -NoProfile -File "$d" -Mode work -Project /path/project -Complexity standard -TaskFile /path/task.md
 ```
 
 **Always pass `-Complexity`** (you classify the task; the script picks the model):
@@ -79,7 +87,7 @@ For long tasks write it to a file and use `-TaskFile`.
   On request: `& $d -Quota`.
 - Audit trail: `& $d -History 20` lists runs (mode, model, status, files, guard
   blocks, applied/discarded/pending). Each run folder in
-  `%LOCALAPPDATA%\agy-claude\runs\<id>` keeps `TASK.md`, Gemini's `output.txt`,
+  `%LOCALAPPDATA%\agy-claude\runs\<id>` (Linux: `~/.local/share/agy-claude/runs/<id>`) keeps `TASK.md`, Gemini's `output.txt`,
   `guard.log` (every allowed/denied tool call), `changes.patch` and `meta.json`
   (model and reason). `audit.jsonl` has every event with timestamps.
 - If History shows runs `PENDING REVIEW`, mention them so they are applied or discarded.

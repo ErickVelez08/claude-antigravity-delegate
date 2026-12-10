@@ -66,7 +66,7 @@ Pregúntale a Claude "¿cuánta cuota de Antigravity me queda?" o ejecuta `deleg
 
 ## Auditoría
 
-Todo queda en `%LOCALAPPDATA%\agy-claude`:
+Todo queda en `%LOCALAPPDATA%\agy-claude` (en Linux/macOS: `~/.local/share/agy-claude`):
 
 - `audit.jsonl`: cada evento con fecha y hora (inicio, fin, aplicado, descartado),
   con modelo, motivo, hash de la tarea, tokens, archivos cambiados y bloqueos.
@@ -104,7 +104,7 @@ además opera sobre una copia.
 
 ## Requisitos
 
-- Windows con PowerShell 5.1 o superior.
+- Windows con PowerShell 5.1 o superior, o Linux/macOS con PowerShell 7+ (`pwsh`) y `rsync`.
 - [Claude Code](https://claude.com/claude-code).
 - Antigravity CLI (`agy`) 1.5.22 o superior, instalado desde la página oficial de Antigravity, con sesión iniciada.
 - Git (solo para el modo trabajo): `winget install --id Git.Git -e`
@@ -118,6 +118,14 @@ cd claude-antigravity-delegate
 ```
 
 Reinicia Claude Code. Para quitarla: `.\install.ps1 -Desinstalar`.
+
+En Linux/macOS:
+
+```bash
+git clone https://github.com/ErickVelez08/claude-antigravity-delegate
+cd claude-antigravity-delegate
+pwsh -NoProfile -File install.ps1
+```
 
 ## Uso manual
 

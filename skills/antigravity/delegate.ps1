@@ -54,17 +54,24 @@ $OutputEncoding = [Text.Encoding]::UTF8
 if ($Mode -eq 'consulta') { $Mode = 'read' }
 if ($Mode -eq 'trabajo')  { $Mode = 'work' }
 
+# Windows (PowerShell 5.1 has no $IsWindows) or Linux/macOS (pwsh 7+).
+$onWindows = ($PSVersionTable.PSEdition -eq 'Desktop') -or $IsWindows
+$userName  = if ($env:USERNAME) { $env:USERNAME } else { $env:USER }
+$dataRoot  = if ($onWindows) { $env:LOCALAPPDATA } elseif ($env:XDG_DATA_HOME) { $env:XDG_DATA_HOME } else { Join-Path $HOME '.local/share' }
+
 $skillDir  = $PSScriptRoot
-$baseDir   = Join-Path $env:LOCALAPPDATA 'agy-claude'
+$baseDir   = Join-Path $dataRoot 'agy-claude'
 $runsDir   = Join-Path $baseDir 'runs'
 $auditFile = Join-Path $baseDir 'audit.jsonl'
 $stateFile = Join-Path $baseDir 'state.json'
 New-Item -ItemType Directory -Force $runsDir | Out-Null
 
 $agy = (Get-Command agy -ErrorAction SilentlyContinue).Source
-if (-not $agy) { $agy = Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe' }
+if (-not $agy) { $agy = if ($onWindows) { Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe' } else { Join-Path $HOME '.local/bin/agy' } }
 if (-not (Test-Path $agy)) { throw 'Antigravity CLI (agy) not found. Install it first.' }
-if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+if (-not (Get-Command git -ErrorAction SilentlyContinue) -and -not $onWindows) {
+    if ($Mode -eq 'work' -or $Apply -or $Discard -or $Cleanup) { throw 'Work mode needs Git. Install it with your package manager (e.g. sudo apt install git).' }
+} elseif (-not (Get-Command git -ErrorAction SilentlyContinue)) {
     $gitDir = @("$env:ProgramFiles\Git\cmd", "$env:LOCALAPPDATA\Programs\Git\cmd") | Where-Object { Test-Path (Join-Path $_ 'git.exe') } | Select-Object -First 1
     if ($gitDir) { $env:Path = "$gitDir;$env:Path" }
     elseif ($Mode -eq 'work' -or $Apply -or $Discard -or $Cleanup) { throw 'Work mode needs Git. Install it with: winget install --id Git.Git -e' }
@@ -246,7 +253,7 @@ switch ($PSCmdlet.ParameterSetName) {
         $files = @(git -C $m.project apply --numstat $patch 2>$null | ForEach-Object { ($_ -split "`t")[2] })
         git -C $m.project apply $patch 2>&1 | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'git apply failed.' }
-        Add-Audit @{ id = $Apply; event = 'applied'; project = $m.project; files = $files; by = $env:USERNAME }
+        Add-Audit @{ id = $Apply; event = 'applied'; project = $m.project; files = $files; by = $userName }
         Remove-Copy $r
         "Applied $($files.Count) file(s) to $($m.project):"
         $files | ForEach-Object { "  $_" }
@@ -255,7 +262,7 @@ switch ($PSCmdlet.ParameterSetName) {
     }
     'Discard' {
         $r = Get-Run $Discard
-        Add-Audit @{ id = $Discard; event = 'discarded'; reason = $Reason; by = $env:USERNAME }
+        Add-Audit @{ id = $Discard; event = 'discarded'; reason = $Reason; by = $userName }
         Remove-Copy $r
         "Run $Discard discarded. Records kept in $($r.dir)."
         return
@@ -278,7 +285,7 @@ if (-not (Test-Path $Project)) {
     New-Item -ItemType Directory -Force $Project | Out-Null
     $newProject = $true
 }
-$Project = (Resolve-Path $Project).Path.TrimEnd('\')
+$Project = (Resolve-Path $Project).Path.TrimEnd('\', '/')
 
 $quotaBefore = Get-Quota
 if ($Model -eq 'auto') {
@@ -293,7 +300,8 @@ $control = Join-Path $run 'control'
 New-Item -ItemType Directory -Force (Join-Path $control '.agents') | Out-Null
 
 # Local hook: exists only inside this run's control folder.
-$hookCmd = 'powershell -NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $skillDir 'hook.ps1') + '"'
+$hookCmd = if ($onWindows) { 'powershell -NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $skillDir 'hook.ps1') + '"' }
+           else { 'pwsh -NoProfile -NonInteractive -File "' + (Join-Path $skillDir 'hook.ps1') + '"' }
 @{ 'claude-delegation' = @{ PreToolUse = @(@{ matcher = '*'; hooks = @(@{ type = 'command'; command = $hookCmd; timeout = 20 }) }) } } |
     ConvertTo-Json -Depth 8 | Set-Content (Join-Path $control '.agents\hooks.json') -Encoding utf8
 
@@ -306,7 +314,7 @@ if ($Mode -eq 'work') {
     try { $top = (git -C $Project rev-parse --show-toplevel 2>$null); $isGit = [bool]$top } catch { }
     if ($isGit) {
         # Work from the repository root so the patch paths match on -Apply.
-        $Project = (Resolve-Path $top).Path.TrimEnd('\')
+        $Project = (Resolve-Path $top).Path.TrimEnd('\', '/')
         git -C $Project worktree add --detach $copy HEAD 2>&1 | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'Could not create the git worktree (does the repo have at least one commit?).' }
         $copyType = 'worktree'
@@ -314,8 +322,15 @@ if ($Mode -eq 'work') {
         if ($dirty) { Write-Warning 'The project has uncommitted changes: the copy starts from the last commit (HEAD), without them.' }
     } else {
         New-Item -ItemType Directory -Force $copy | Out-Null
-        robocopy $Project $copy /E /NFL /NDL /NJH /NJS /NP /XD node_modules .git .venv venv __pycache__ bin obj dist build .next target | Out-Null
-        if ($LASTEXITCODE -ge 8) { throw 'Copying the project failed.' }
+        $skip = @('node_modules', '.git', '.venv', 'venv', '__pycache__', 'bin', 'obj', 'dist', 'build', '.next', 'target')
+        if ($onWindows) {
+            robocopy $Project $copy /E /NFL /NDL /NJH /NJS /NP /XD @skip | Out-Null
+            if ($LASTEXITCODE -ge 8) { throw 'Copying the project failed.' }
+        } else {
+            $rsyncArgs = @('-a') + ($skip | ForEach-Object { "--exclude=/$_/" }) + @("$Project/", "$copy/")
+            & rsync @rsyncArgs 2>&1 | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'Copying the project failed (rsync).' }
+        }
         git -C $copy init -q 2>&1 | Out-Null
         git -C $copy add -A 2>&1 | Out-Null
         git -C $copy -c user.name=agy -c user.email=agy@local commit -q --allow-empty -m base 2>&1 | Out-Null

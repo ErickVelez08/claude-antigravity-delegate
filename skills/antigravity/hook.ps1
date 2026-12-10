@@ -17,7 +17,12 @@ $mode = $env:AGY_CLAUDE_MODE
 $raw = [Console]::In.ReadToEnd()
 if (-not $mode) { [Console]::Out.Write('{}'); exit 0 }
 # Audit trail: every decision goes to the run's guard.log (falls back to %TEMP%).
-$logFile = if ($env:AGY_CLAUDE_RUNDIR) { Join-Path $env:AGY_CLAUDE_RUNDIR 'guard.log' } else { Join-Path $env:TEMP 'agy-claude-hook.log' }
+$logFile = if ($env:AGY_CLAUDE_RUNDIR) { Join-Path $env:AGY_CLAUDE_RUNDIR 'guard.log' } else { Join-Path ([IO.Path]::GetTempPath()) 'agy-claude-hook.log' }
+$onWindows = ($PSVersionTable.PSEdition -eq 'Desktop') -or $IsWindows
+$homeDir = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
+$sep = [IO.Path]::DirectorySeparatorChar
+# Paths are case-insensitive on Windows only.
+$cmp = if ($onWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
 $script:tool = '?'
 $script:detail = ''
 
@@ -41,16 +46,18 @@ try {
     $cwd   = [string]$evt.cwd
 
     function Get-Full([string]$p) {
-        if ($p.StartsWith('~')) { $p = $env:USERPROFILE + $p.Substring(1) }
-        if ($p -match '^file:///') { $p = [Uri]::UnescapeDataString($p.Substring(8)) }
+        if ($p.StartsWith('~')) { $p = $homeDir + $p.Substring(1) }
+        if ($p -match '^file:///') { $p = ([Uri]$p).LocalPath }
         if (-not [IO.Path]::IsPathRooted($p)) { $p = Join-Path $cwd $p }
-        return [IO.Path]::GetFullPath($p).TrimEnd('\', '/')
+        $full = [IO.Path]::GetFullPath($p).TrimEnd('\', '/')
+        if (-not $full) { $full = '/' }
+        return $full
     }
     function Test-Under([string]$path, [string[]]$roots) {
         foreach ($r in $roots) {
             if (-not $r) { continue }
             $rf = Get-Full $r
-            if ($path -ieq $rf -or $path.StartsWith($rf + '\', [StringComparison]::OrdinalIgnoreCase)) { return $true }
+            if ([string]::Equals($path, $rf, $cmp) -or $path.StartsWith($rf + $sep, $cmp)) { return $true }
         }
         return $false
     }
@@ -83,7 +90,7 @@ try {
         $vals = if ($v -is [array]) { $v } else { @($v) }
         foreach ($x in $vals) {
             if ($x -isnot [string] -or -not $x) { continue }
-            $looksLikePath = ($prop.Name -match '(?i)path|file|dir|target|uri|root|cwd|source|dest') -or ($x -match '^([A-Za-z]:[\\/]|\\\\|~[\\/]|file:///)')
+            $looksLikePath = ($prop.Name -match '(?i)path|file|dir|target|uri|root|cwd|source|dest') -or ($x -match '^([A-Za-z]:[\\/]|\\\\|~[\\/]|file:///|/(?![/*]))')
             if ($looksLikePath -and $x.Length -lt 1024 -and $x -notmatch '[\r\n*?<>|"]') { $paths += (Get-Full $x) }
         }
     }
